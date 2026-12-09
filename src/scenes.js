@@ -160,6 +160,24 @@ export const SCENES = [
     cities: [c('Port of Spain', 10.65, -61.5)] },
 ];
 
+// Electronic and rave genres looked up in every country, on top of each country's local sounds.
+export const ELECTRONIC = [
+  'house',
+  'tech house',
+  'deep house',
+  'progressive house',
+  'techno',
+  'melodic techno',
+  'hard techno',
+  'trance',
+  'tech trance',
+  'psytrance',
+  'drum and bass',
+  'dubstep',
+  'hardstyle',
+  'electro',
+];
+
 export const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 export const flag = (code) =>

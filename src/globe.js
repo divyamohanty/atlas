@@ -1,12 +1,16 @@
 import Globe from 'globe.gl';
 import { ShaderMaterial } from 'three';
 import { feature } from 'topojson-client';
+import { geoCentroid } from 'd3-geo';
 import world from 'world-atlas/countries-110m.json';
 import { SCENES, flag } from './scenes.js';
 // Finer outlines of Greenland and Antarctica, used to repaint their ice sheets as terrain (see landMaterial).
 import ice from './ice.json';
+import iso from './iso.json';
 
 const DOT = '#7dffa8';
+const LIVE_DOT = '#ffc94d';
+const DOTS_PER_COUNTRY = 50; // keeps the globe smooth; every set is still in the list
 // Countries whose names stay visible when zoomed all the way out; the rest appear as you zoom in.
 const MAJOR = new Set('GB DE FR ES IT RU TR EG NG ZA KE IN CN JP ID AU US CA MX BR AR CO'.split(' '));
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -17,10 +21,11 @@ const byN3 = new Map(SCENES.map((s) => [s.n3, s]));
 /**
  * Creates the globe inside `el`.
  * `counts` maps country code -> number of sets and `catalogue` maps it to the sets themselves.
- * `onPick(code, cityName?)` fires for countries and cities, `onPickSet(id)` for a single dot.
+ * `onPick(code, cityName?)` fires for countries and cities, `onPickSet(id)` for a set's dot,
+ * `onPickStation(id)` for a radio station's dot in Live mode.
  * Returns null when WebGL is unavailable so the caller can fall back to the list.
  */
-export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
+export function createGlobe(el, { counts, catalogue, onPick, onPickSet, onPickStation }) {
   let globe;
   try {
     globe = new Globe(el, { animateIn: !reducedMotion, rendererConfig: { antialias: true, alpha: true } });
@@ -29,7 +34,7 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
     return null;
   }
 
-  const state = { selected: null, hovered: null, playing: null, playingId: null };
+  const state = { mode: 'sets', selected: null, hovered: null, playingId: null, liveCounts: {}, stations: [] };
   const countries = [
     ...feature(world, world.objects.countries).features.filter((f) => !['Antarctica', 'Greenland'].includes(f.properties.name)),
     ...ice,
@@ -37,17 +42,23 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
   const sceneOf = (f) => byN3.get(String(f.id));
   const hasSets = (scene) => scene && (counts[scene.code] ?? 0) > 0;
   const live = SCENES.filter(hasSets);
+  const codeOf = (f) => iso.n3[f.id];
+  // The code a shape answers to in the current mode, or null when there is nothing to play there.
+  const playable = (f) => {
+    if (!f || f.properties.ice) return null;
+    if (state.mode === 'live') return state.liveCounts[codeOf(f)] ? codeOf(f) : null;
+    const scene = sceneOf(f);
+    return hasSets(scene) ? scene.code : null;
+  };
 
   // Country shapes are see-through so the satellite imagery shows; they only tint on hover and selection.
-  const capColor = (f) => {
-    const scene = sceneOf(f);
-    if (!hasSets(scene)) return 'rgba(0, 0, 0, 0)';
+  const capColor = () => {
     return 'rgba(0, 0, 0, 0)';
   };
 
   // One dot per set, scattered around its city so busy scenes read as dense clusters.
   const dots = live.flatMap((scene) =>
-    (catalogue[scene.code] ?? []).map((set) => {
+    (catalogue[scene.code] ?? []).slice(0, DOTS_PER_COUNTRY).map((set) => {
       const base = scene.cities.find((x) => x.name === set.c) ?? centre(scene.cities);
       const h = hash(set.k);
       const angle = ((h % 3600) / 3600) * Math.PI * 2;
@@ -62,6 +73,19 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
       };
     }),
   );
+
+  // Where each country sits: the middle of its listed cities, or the middle of its shape.
+  const centres = new Map();
+  for (const f of countries) if (codeOf(f) && !f.properties.ice) centres.set(codeOf(f), toLatLng(geoCentroid(f)));
+  for (const scene of SCENES) centres.set(scene.code, centre(scene.cities));
+
+  // Live mode: one dot per country until a country is opened, then one per station that lists a location.
+  const countryDots = () =>
+    [...centres].filter(([code]) => state.liveCounts[code]).map(([code, at]) => ({ ...at, kind: 'country', id: `country|${code}`, code }));
+  const currentPoints = () => {
+    if (state.mode !== 'live') return dots;
+    return [...countryDots().filter((d) => d.code !== state.selected), ...state.stations];
+  };
 
   const countryLabels = live.map((scene) => ({ ...centre(scene.cities), kind: 'country', code: scene.code, name: scene.name }));
   const labelsFor = (code) => {
@@ -83,8 +107,8 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
     .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
     .polygonStrokeColor((f) => {
       if (f.properties.ice) return 'rgba(0, 0, 0, 0)';
-      const code = sceneOf(f)?.code;
-      if (code && code === state.selected) return '#ffb38f';
+      const code = playable(f);
+      if (code && code === state.selected) return state.mode === 'live' ? LIVE_DOT : '#ffb38f';
       if (code && code === state.hovered) return '#ffffff';
       return 'rgba(255, 255, 255, 0.4)';
     })
@@ -92,34 +116,43 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
     .polygonCapCurvatureResolution((f) => (f.properties.ice ? 1.5 : 5)) // large caps need finer curvature to hug the sphere
     .polygonsTransitionDuration(0)
     .polygonLabel((f) => {
-      const scene = sceneOf(f);
-      if (!hasSets(scene)) return `<div class="tip tip-muted">${f.properties.name}<small>No sets yet</small></div>`;
-      return `<div class="tip">${flag(scene.code)} ${scene.name}<small>${counts[scene.code]} sets</small></div>`;
+      const code = playable(f);
+      if (!code) return `<div class="tip tip-muted">${f.properties.name}<small>${state.mode === 'live' ? 'No live stations' : 'No sets yet'}</small></div>`;
+      const what = state.mode === 'live' ? `${state.liveCounts[code].toLocaleString()} live stations` : `${counts[code]} sets`;
+      return `<div class="tip">${flag(code)} ${iso.names[code] ?? f.properties.name}<small>${what}</small></div>`;
     })
     .onPolygonHover((f) => {
-      const scene = f && sceneOf(f);
-      state.hovered = hasSets(scene) ? scene.code : null;
+      state.hovered = playable(f);
       el.style.cursor = state.hovered ? 'pointer' : 'grab';
       refresh();
     })
     .onPolygonClick((f) => {
-      const scene = sceneOf(f);
-      if (hasSets(scene)) onPick(scene.code);
+      const code = playable(f);
+      if (code) onPick(code);
     })
     .pointsData(dots)
     .pointLat('lat')
     .pointLng('lng')
     .pointAltitude((d) => (d.id === state.playingId ? 0.005 : 0.003))
-    .pointRadius((d) => (d.id === state.playingId ? 0.5 : 0.25))
+    .pointRadius((d) => (d.id === state.playingId ? 0.5 : d.kind === 'country' ? 0.55 : d.kind === 'station' ? 0.3 : 0.25))
     .pointResolution(12)
-    .pointColor((d) => (d.id === state.playingId ? '#ffffff' : DOT))
+    .pointColor((d) => (d.id === state.playingId ? '#ffffff' : d.kind ? LIVE_DOT : DOT))
     .pointsMerge(false)
     .pointsTransitionDuration(0)
-    .pointLabel((d) => `<div class="tip">${escapeHtml(d.title)}<small>${escapeHtml(d.by)} · ${escapeHtml(d.place)}</small></div>`)
+    .pointLabel((d) => {
+      if (d.kind === 'country')
+        return `<div class="tip">${flag(d.code)} ${escapeHtml(iso.names[d.code])}<small>${state.liveCounts[d.code].toLocaleString()} live stations</small></div>`;
+      if (d.kind === 'station') return `<div class="tip">${escapeHtml(d.title)}<small>Live · ${escapeHtml(d.place)}</small></div>`;
+      return `<div class="tip">${escapeHtml(d.title)}<small>${escapeHtml(d.by)} · ${escapeHtml(d.place)}</small></div>`;
+    })
     .onPointHover((d) => {
       el.style.cursor = d ? 'pointer' : 'grab';
     })
-    .onPointClick((d) => onPickSet(d.id))
+    .onPointClick((d) => {
+      if (d.kind === 'country') onPick(d.code);
+      else if (d.kind === 'station') onPickStation(d.id);
+      else onPickSet(d.id);
+    })
     .ringsData([])
     .ringLat('lat')
     .ringLng('lng')
@@ -177,27 +210,53 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
   return {
     /** Highlights a country, labels its cities, and flies to it (or to one of its cities). */
     select(code, cityName, fly = true) {
+      if (state.selected !== code) state.stations = [];
       state.selected = code;
       const scene = SCENES.find((s) => s.code === code);
       controls.autoRotate = false;
-      globe.htmlElementsData(labelsFor(code));
-      if (!scene) return refresh();
-      const target = scene.cities.find((x) => x.name === cityName) ?? centre(scene.cities);
-      const spread = Math.max(...scene.cities.map((x) => Math.hypot(x.lat - target.lat, x.lng - target.lng)));
-      const alt = cityName ? 0.9 : Math.min(2, Math.max(1.05, 0.9 + spread / 28));
-      if (fly) globe.pointOfView({ lat: target.lat, lng: target.lng, altitude: alt }, FLY_MS);
+      globe.htmlElementsData(state.mode === 'live' ? countryLabels : labelsFor(code));
+      if (state.mode === 'live') globe.pointsData(currentPoints());
+      const target = scene?.cities.find((x) => x.name === cityName) ?? centres.get(code);
+      if (target && fly) {
+        const spread = scene ? Math.max(...scene.cities.map((x) => Math.hypot(x.lat - target.lat, x.lng - target.lng))) : 12;
+        const alt = cityName ? 0.9 : Math.min(2, Math.max(1.05, 0.9 + spread / 28));
+        globe.pointOfView({ lat: target.lat, lng: target.lng, altitude: alt }, FLY_MS);
+      }
       refresh();
     },
     clear() {
       state.selected = null;
+      state.stations = [];
       globe.htmlElementsData(countryLabels);
+      if (state.mode === 'live') globe.pointsData(currentPoints());
       globe.pointOfView({ altitude: 2.3 }, FLY_MS);
       refresh();
     },
+    /** Switches between DJ sets ('sets') and live radio ('live'). */
+    setMode(mode) {
+      if (state.mode === mode) return;
+      state.mode = mode;
+      state.selected = null;
+      state.stations = [];
+      globe.pointsData(currentPoints()).htmlElementsData(countryLabels).ringsData([]);
+      refresh();
+    },
+    /** Station counts per country code, which decides what is clickable in Live mode. */
+    setLiveCounts(liveCounts) {
+      state.liveCounts = liveCounts;
+      if (state.mode === 'live') globe.pointsData(currentPoints());
+    },
+    /** Shows a dot for each station of the open country that lists where it broadcasts from. */
+    setStations(list) {
+      state.stations = list
+        .filter((st) => Number.isFinite(st.lat) && Number.isFinite(st.lng) && (st.lat || st.lng))
+        .map((st) => ({ kind: 'station', id: `live|${st.id}`, lat: st.lat, lng: st.lng, title: st.name, place: st.place || iso.names[st.code] }));
+      if (state.mode === 'live') globe.pointsData(currentPoints());
+    },
     /** Pulses rings on the city (or country) that the current set belongs to. */
-    setPlaying(id) {
+    setPlaying(id, fallbackCode) {
       state.playingId = id;
-      const dot = dots.find((d) => d.id === id);
+      const dot = [...dots, ...state.stations].find((d) => d.id === id) ?? (state.mode === 'sets' && centres.get(fallbackCode));
       globe.ringsData(dot ? [dot] : []);
       globe.pointColor(globe.pointColor()).pointRadius(globe.pointRadius()).pointAltitude(globe.pointAltitude());
     },
@@ -253,6 +312,8 @@ const landMaterial = new ShaderMaterial({
       gl_FragColor = vec4(col, 1.0);
     }`,
 });
+
+const toLatLng = ([lng, lat]) => ({ lat, lng });
 
 function centre(cities) {
   const lat = cities.reduce((n, x) => n + x.lat, 0) / cities.length;

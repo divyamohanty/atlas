@@ -7,12 +7,13 @@
 // No API key is needed. Requests are spaced out to stay polite.
 
 import { readFile, writeFile } from 'node:fs/promises';
-import { SCENES } from '../src/scenes.js';
+import { SCENES, ELECTRONIC } from '../src/scenes.js';
 
 const OUT = new URL('../public/catalogue.json', import.meta.url);
 const MIN_SECONDS = 20 * 60; // shorter uploads are usually single tracks or jingles
 const PER_QUERY = 14;
-const PER_COUNTRY = 48;
+const PER_GENRE = 10;
+const PER_COUNTRY = 200;
 const DELAY_MS = 350;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,9 +40,9 @@ async function search(q, tries = 3) {
 // Words that mark an upload as something other than a DJ set.
 const NOT_A_SET = /\b(podcast episode|interview|sermon|audiobook|talk show|news)\b/i;
 
-function mentions(item, word) {
+function mentions(item, words) {
   const hay = `${item.name} ${item.user?.name ?? ''} ${(item.tags ?? []).map((t) => t.name).join(' ')}`.toLowerCase();
-  return hay.includes(word.toLowerCase());
+  return [words].flat().some((w) => hay.includes(w.toLowerCase()));
 }
 
 function shape(item, city, genre) {
@@ -53,9 +54,8 @@ function shape(item, city, genre) {
     u: item.user?.name?.trim() ?? '',
     l: item.audio_length,
     p: pic,
-    t: (item.tags ?? []).map((t) => t.name.replace(/^#/, '').trim()).filter((t) => t && t.length < 24).slice(0, 3),
+    t: (item.tags ?? []).map((t) => t.name.replace(/^#/, '').trim()).filter((t) => t && t.length < 24).slice(0, 2),
     y: Number(item.created_time?.slice(0, 4)) || undefined,
-    pc: item.play_count ?? 0,
     c: city ?? undefined,
     g: genre ?? undefined,
   };
@@ -63,10 +63,10 @@ function shape(item, city, genre) {
 
 async function buildCountry(scene) {
   const seen = new Map();
-  const add = (items, city, genre, mustMention) => {
+  const add = (items, city, genre, mustMention, limit = PER_QUERY) => {
     let kept = 0;
     for (const item of items) {
-      if (kept >= PER_QUERY) break;
+      if (kept >= limit) break;
       if (!item.key || seen.has(item.key)) continue;
       if (item.is_exclusive) continue; // subscriber-only, will not play in the embed
       if ((item.audio_length ?? 0) < MIN_SECONDS) continue;
@@ -95,6 +95,20 @@ async function buildCountry(scene) {
     await sleep(DELAY_MS);
     if (got < 4) {
       got += add(await search(`${genre} ${scene.name}`), null, genre, null);
+      await sleep(DELAY_MS);
+    }
+    process.stdout.write(`  ${genre}: ${got}\n`);
+  }
+
+  // The electronic genres are searched in every country. A result only counts if it names
+  // the country or one of its cities, otherwise "techno" would return the same sets everywhere.
+  const places = [scene.name, ...scene.cities.map((x) => x.name)];
+  for (const genre of ELECTRONIC) {
+    if (scene.genres.includes(genre)) continue;
+    let got = add(await search(`${genre} ${anchor}`), anchor, genre, places, PER_GENRE);
+    await sleep(DELAY_MS);
+    if (got < 3) {
+      got += add(await search(`${genre} ${scene.name}`), null, genre, places, PER_GENRE - got);
       await sleep(DELAY_MS);
     }
     process.stdout.write(`  ${genre}: ${got}\n`);

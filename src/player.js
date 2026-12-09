@@ -19,6 +19,10 @@ export function createPlayer(slot, { onEnded, onError, onPlayState }) {
   let token = 0;
 
   return {
+    /** Forgets the current set so its late events are ignored (used when live radio takes over). */
+    clear() {
+      token++;
+    },
     /** Loads a set by its Mixcloud key (for example "/user/mix-name/"). */
     async load(key, title, autoplay = true) {
       const mine = ++token;

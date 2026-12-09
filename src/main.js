@@ -1,7 +1,9 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/inter';
 import './style.css';
-import { SCENES, flag, slug } from './scenes.js';
+import { SCENES, ELECTRONIC, flag, slug } from './scenes.js';
+import iso from './iso.json';
+import * as liveApi from './live.js';
 import { createPlayer } from './player.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -11,7 +13,16 @@ const SAVED_KEY = 'deck-atlas.saved.v1';
 
 const sceneByCode = new Map(SCENES.map((s) => [s.code, s]));
 const state = {
-  tab: 'explore',
+  tab: 'explore', // 'explore' (DJ sets), 'live' (radio) or 'saved'
+  genre: null, // an electronic genre opened across all countries
+  liveCountry: null,
+  liveStations: null, // stations of the open live country; null while loading
+  liveCounts: null, // country code -> number of stations
+  liveError: false,
+  liveQuery: '',
+  liveNow: null, // the station in the player
+  liveState: 'paused', // 'loading' | 'playing' | 'paused'
+  liveQueue: [],
   country: null, // country code or null for the home list
   filter: null, // { type: 'city' | 'genre', value } inside a country
   query: '',
@@ -26,6 +37,8 @@ const index = new Map(); // id -> { set, code }
 const saved = loadSaved(); // id -> { set, code }
 let globe = null;
 let failures = 0;
+let liveFailures = 0;
+const countryName = (code) => iso.names[code] ?? code;
 
 const idOf = (code, set) => `${code}|${set.k}`;
 const entry = (id) => index.get(id) ?? saved.get(id);
@@ -119,6 +132,21 @@ function sceneRow(scene) {
     </li>`;
 }
 
+// Sets of one electronic genre from every country, dealt out one country at a time so the
+// list travels instead of playing fifty sets from the same place.
+const genreCache = new Map();
+function genreIds(genre) {
+  if (!genreCache.has(genre)) {
+    const piles = liveScenes()
+      .map((s) => catalogue[s.code].filter((x) => x.g === genre).map((x) => idOf(s.code, x)))
+      .filter((l) => l.length);
+    const ids = [];
+    for (let i = 0; ids.length < 240 && piles.some((l) => l[i]); i++) for (const l of piles) if (l[i]) ids.push(l[i]);
+    genreCache.set(genre, { ids, countries: piles.length });
+  }
+  return genreCache.get(genre);
+}
+
 // Genres that belong to one country only make the best doorways into a scene.
 function localSounds() {
   const owners = new Map();
@@ -143,7 +171,7 @@ function renderHome() {
   view.innerHTML = `
     <section class="hero">
       <h1>Every country has a dancefloor.</h1>
-      <p class="lede">Spin the globe or pick a scene to hear DJ sets from its cities. ${total.toLocaleString()} sets from ${liveScenes().length} countries, played through Mixcloud.</p>
+      <p class="lede">Spin the globe or pick a scene to hear house, techno, trance and local club sounds from its cities. ${total.toLocaleString()} sets from ${liveScenes().length} countries, played through Mixcloud.</p>
       <label class="search">
         <span class="sr">Search countries, cities, genres or DJs</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
@@ -161,8 +189,19 @@ function renderResults() {
 
   if (!q) {
     const sounds = localSounds();
+    const electronic = ELECTRONIC.filter((g) => genreIds(g).ids.length >= 8);
     state.visible = [];
     box.innerHTML = `
+      ${
+        electronic.length
+          ? `<section>
+              <h2>Electronic, worldwide</h2>
+              <div class="chips wrap">
+                ${electronic.map((g) => `<button class="chip" data-genre-all="${esc(g)}">${esc(g)}</button>`).join('')}
+              </div>
+            </section>`
+          : ''
+      }
       ${
         sounds.length
           ? `<section>
@@ -208,7 +247,7 @@ function renderCountry() {
   const f = state.filter;
   const shown = sets.filter((s) => !f || (f.type === 'city' ? s.c === f.value && !s.g : s.g === f.value));
   const cities = scene.cities.filter((x) => sets.some((s) => s.c === x.name && !s.g));
-  const genres = scene.genres.filter((g) => sets.some((s) => s.g === g));
+  const genres = [...new Set([...scene.genres, ...ELECTRONIC])].filter((g) => sets.some((s) => s.g === g));
   const chip = (type, value) =>
     `<button class="chip" data-filter="${type}" data-value="${esc(value)}" aria-pressed="${f?.type === type && f.value === value}">${esc(value)}</button>`;
 
@@ -239,6 +278,145 @@ function renderCountry() {
   if (!shown.length) state.visible = [];
 }
 
+function renderGenre() {
+  const { ids, countries } = genreIds(state.genre);
+  view.innerHTML = `
+    <section class="country-head">
+      <button class="back" data-home>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>
+        All scenes
+      </button>
+      <div class="country-title">
+        <div>
+          <h1 class="cap">${esc(state.genre)}</h1>
+          <p class="lede">${ids.length} sets from ${countries} countries</p>
+        </div>
+        <button class="btn btn-primary play-all" data-play-all aria-label="Play ${esc(state.genre)} sets">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>
+          Play
+        </button>
+      </div>
+    </section>
+    ${setList(ids, { showPlace: true })}`;
+}
+
+const SHUFFLE_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4l8 16h4M4 20h4l2.2-4.4M20 4h-4l-2.2 4.4M18 2l3 2-3 2M18 18l3 2-3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const RADIO_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9a9 9 0 0 1 14 0M8 12a5 5 0 0 1 8 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="16" r="2" fill="currentColor"/></svg>';
+
+function renderLiveHome() {
+  state.visible = [];
+  view.innerHTML = `
+    <section class="hero">
+      <h1>Live radio, right now.</h1>
+      <p class="lede">Tap any country to hear what its music stations are playing this minute. Stations come from the open Radio Browser directory.</p>
+      <button class="btn btn-live" data-live-shuffle>${SHUFFLE_ICON} Shuffle the world</button>
+      <label class="search">
+        <span class="sr">Search countries</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input id="lq" type="search" placeholder="Search a country" autocomplete="off" value="${esc(state.liveQuery)}" />
+      </label>
+    </section>
+    <div id="live-results"></div>`;
+  renderLiveResults();
+  if (!state.liveCounts && !state.liveError) loadLiveCounts();
+}
+
+function renderLiveResults() {
+  const box = $('#live-results');
+  if (!box) return;
+  if (state.liveError) {
+    box.innerHTML = '<p class="empty">The radio directory is not answering right now. <button class="link" data-live-retry>Try again</button></p>';
+    return;
+  }
+  if (!state.liveCounts) {
+    box.innerHTML = '<p class="empty">Finding stations…</p>';
+    return;
+  }
+  const q = state.liveQuery.trim().toLowerCase();
+  const rows = Object.entries(state.liveCounts)
+    .filter(([code, n]) => n > 0 && iso.names[code] && countryName(code).toLowerCase().includes(q))
+    .sort((a, b) => countryName(a[0]).localeCompare(countryName(b[0])));
+  if (!rows.length) {
+    box.innerHTML = `<p class="empty">No country matches “${esc(state.liveQuery)}”.</p>`;
+    return;
+  }
+  box.innerHTML = `
+    <section>
+      <h2>${rows.length} countries on air</h2>
+      <ul class="scenes">${rows
+        .map(
+          ([code, n]) => `
+          <li>
+            <button class="scene" data-live-country="${code}">
+              <span class="scene-flag" aria-hidden="true">${flag(code)}</span>
+              <span class="scene-text"><span class="scene-name">${esc(countryName(code))}</span></span>
+              <span class="scene-count">${n.toLocaleString()}<span class="sr"> stations</span></span>
+            </button>
+          </li>`,
+        )
+        .join('')}</ul>
+    </section>`;
+}
+
+async function loadLiveCounts() {
+  state.liveError = false;
+  try {
+    state.liveCounts = await liveApi.stationCounts();
+    globe?.setLiveCounts(state.liveCounts);
+  } catch (err) {
+    console.warn(err);
+    state.liveError = true;
+  }
+  renderLiveResults();
+}
+
+function stationRow(st) {
+  const id = `live|${st.id}`;
+  const isCurrent = state.liveNow?.id === st.id;
+  const meta = [...st.tags, st.place].filter(Boolean).map(esc).join(' · ') || 'Music';
+  return `
+    <li class="set station${isCurrent ? ' is-current' : ''}${isCurrent && state.liveState === 'playing' ? ' is-playing' : ''}" data-id="${esc(id)}">
+      <button class="set-play" data-station="${esc(st.id)}" aria-label="Play ${esc(st.name)}, live">
+        <span class="cover cover-live">${RADIO_ICON}<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></span>
+        <span class="set-text">
+          <span class="set-title">${esc(st.name)}</span>
+          <span class="set-meta cap">${meta}</span>
+        </span>
+      </button>
+    </li>`;
+}
+
+function renderLiveCountry() {
+  const code = state.liveCountry;
+  const list = state.liveStations;
+  state.visible = [];
+  const body = state.liveError
+    ? '<p class="empty">The radio directory is not answering right now. <button class="link" data-live-retry>Try again</button></p>'
+    : !list
+      ? '<p class="empty">Tuning in…</p>'
+      : list.length
+        ? `<ul class="sets">${list.map(stationRow).join('')}</ul>`
+        : '<p class="empty">No working music stations are listed for this country.</p>';
+  view.innerHTML = `
+    <section class="country-head">
+      <button class="back" data-live-home>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>
+        All countries
+      </button>
+      <div class="country-title">
+        <span class="country-flag" aria-hidden="true">${flag(code)}</span>
+        <div>
+          <h1>${esc(countryName(code))}</h1>
+          <p class="lede"><span class="live-badge">Live</span> ${list ? `${list.length} music stations` : 'radio'}</p>
+        </div>
+        <button class="btn btn-live" data-live-shuffle-country ${list?.length ? '' : 'disabled'}>${SHUFFLE_ICON} Shuffle</button>
+      </div>
+    </section>
+    ${body}`;
+}
+
 function renderSaved() {
   const ids = [...saved.keys()].reverse();
   view.innerHTML = `
@@ -255,20 +433,27 @@ function renderSaved() {
 }
 
 function render() {
-  $('#tab-explore').setAttribute('aria-pressed', state.tab === 'explore');
-  $('#tab-saved').setAttribute('aria-pressed', state.tab === 'saved');
+  for (const tab of ['explore', 'live', 'saved']) $(`#tab-${tab}`).setAttribute('aria-pressed', state.tab === tab);
+  $('#surprise-label').textContent = state.tab === 'live' ? 'Shuffle the world' : 'Drop me somewhere';
+  $('#surprise-btn').classList.toggle('btn-live', state.tab === 'live');
+  $('#surprise-btn').classList.toggle('btn-primary', state.tab !== 'live');
   if (state.tab === 'saved') renderSaved();
+  else if (state.tab === 'live') state.liveCountry ? renderLiveCountry() : renderLiveHome();
+  else if (state.genre) renderGenre();
   else if (state.country) renderCountry();
   else renderHome();
 }
 
 /** Updates highlight and heart state in place, without rebuilding the list. */
 function refreshRows() {
+  const currentId = state.liveNow ? `live|${state.liveNow.id}` : state.current;
+  const isPlaying = state.liveNow ? state.liveState === 'playing' : state.playing;
   for (const li of view.querySelectorAll('.set')) {
     const id = li.dataset.id;
-    li.classList.toggle('is-current', id === state.current);
-    li.classList.toggle('is-playing', id === state.current && state.playing);
+    li.classList.toggle('is-current', id === currentId);
+    li.classList.toggle('is-playing', id === currentId && isPlaying);
     const btn = li.querySelector('.save');
+    if (!btn) continue;
     const on = saved.has(id);
     btn.setAttribute('aria-pressed', on);
     btn.setAttribute('aria-label', on ? 'Remove from saved' : 'Save this set');
@@ -283,7 +468,9 @@ function refreshRows() {
 function writeUrl(push = true) {
   let hash = state.country ? `#/${state.country.toLowerCase()}` : '#/';
   if (state.country && state.filter) hash += `/${slug(state.filter.value)}`;
-  if (state.current) hash += `?set=${encodeURIComponent(state.current)}`;
+  if (state.tab === 'live') hash = state.liveCountry ? `#/live/${state.liveCountry.toLowerCase()}` : '#/live';
+  else if (state.genre) hash = `#/sound/${slug(state.genre)}`;
+  if (state.current && state.tab !== 'live') hash += `?set=${encodeURIComponent(state.current)}`;
   if (hash === location.hash) return;
   history[push ? 'pushState' : 'replaceState'](null, '', hash);
 }
@@ -291,11 +478,13 @@ function writeUrl(push = true) {
 function openCountry(code, { city, genre, push = true, scroll = true, fly = true } = {}) {
   if (!count(code)) return;
   state.tab = 'explore';
+  state.genre = null;
   state.country = code;
   state.filter = genre ? { type: 'genre', value: genre } : city ? { type: 'city', value: city } : null;
   // A city with no sets of its own still flies the globe there, but shows everything.
   if (state.filter?.type === 'city' && !catalogue[code].some((s) => s.c === city && !s.g)) state.filter = null;
   render();
+  globe?.setMode('sets');
   globe?.select(code, city, fly);
   writeUrl(push);
   if (scroll) view.scrollTo({ top: 0 });
@@ -304,23 +493,94 @@ function openCountry(code, { city, genre, push = true, scroll = true, fly = true
 
 function goHome({ push = true } = {}) {
   state.tab = 'explore';
+  state.genre = null;
   state.country = null;
   state.filter = null;
   render();
+  globe?.setMode('sets');
   globe?.clear();
   writeUrl(push);
   view.scrollTo({ top: 0 });
   document.title = 'Deck Atlas — DJ sets from every corner of the globe';
 }
 
+function openGenre(genre, { push = true } = {}) {
+  state.tab = 'explore';
+  state.genre = genre;
+  state.country = null;
+  state.filter = null;
+  render();
+  globe?.setMode('sets');
+  globe?.clear();
+  writeUrl(push);
+  view.scrollTo({ top: 0 });
+  document.title = `${genre[0].toUpperCase()}${genre.slice(1)} sets worldwide — Deck Atlas`;
+}
+
+function liveHome({ push = true } = {}) {
+  state.tab = 'live';
+  state.liveCountry = null;
+  state.liveStations = null;
+  render();
+  globe?.setMode('live');
+  globe?.clear();
+  writeUrl(push);
+  view.scrollTo({ top: 0 });
+  document.title = 'Live radio from every country — Deck Atlas';
+}
+
+/** Opens a country in Live mode and resolves with its stations (empty if they could not be loaded). */
+async function openLive(code, { push = true } = {}) {
+  state.tab = 'live';
+  state.liveCountry = code;
+  state.liveStations = null;
+  state.liveError = false;
+  render();
+  globe?.setMode('live');
+  globe?.select(code);
+  writeUrl(push);
+  view.scrollTo({ top: 0 });
+  document.title = `Live radio from ${countryName(code)} — Deck Atlas`;
+  if (!state.liveCounts) loadLiveCounts();
+  let list = [];
+  try {
+    list = await liveApi.stations(code);
+  } catch (err) {
+    console.warn(err);
+    if (state.liveCountry === code && state.tab === 'live') {
+      state.liveError = true;
+      render();
+    }
+    return [];
+  }
+  if (state.liveCountry !== code || state.tab !== 'live') return list;
+  state.liveStations = list;
+  render();
+  globe?.setStations(list);
+  if (state.liveNow) globe?.setPlaying(`live|${state.liveNow.id}`);
+  return list;
+}
+
 function applyRoute() {
+  const liveRoute = location.hash.match(/^#\/live(?:\/([a-z]{2}))?/i);
+  if (liveRoute) {
+    const liveCode = liveRoute[1]?.toUpperCase();
+    if (liveCode && iso.names[liveCode]) openLive(liveCode, { push: false });
+    else liveHome({ push: false });
+    return;
+  }
   const m = location.hash.match(/^#\/([a-z]{2})?(?:\/([a-z0-9-]+))?(?:\?set=(.+))?$/i);
   const code = m?.[1]?.toUpperCase();
-  const setId = m?.[3] ? decodeURIComponent(m[3]) : null;
-  if (code && count(code)) {
+  const setParam = location.hash.match(/\?set=(.+)$/)?.[1];
+  const setId = setParam ? decodeURIComponent(setParam) : null;
+  const sound = location.hash.match(/^#\/sound\/([a-z0-9-]+)/i)?.[1];
+  const worldGenre = sound && ELECTRONIC.find((g) => slug(g) === sound);
+  if (worldGenre) {
+    openGenre(worldGenre, { push: false });
+  } else if (code && count(code)) {
     const scene = sceneByCode.get(code);
     const city = scene.cities.find((x) => slug(x.name) === m[2])?.name;
-    const genre = scene.genres.find((g) => slug(g) === m[2]);
+    const genre = [...scene.genres, ...ELECTRONIC].find((g) => slug(g) === m[2]);
     openCountry(code, { city, genre, push: false });
   } else {
     goHome({ push: false });
@@ -345,9 +605,78 @@ const player = createPlayer($('#player-slot'), {
   },
 });
 
+const radio = liveApi.createRadio({
+  onState: (liveState) => {
+    if (!state.liveNow) return;
+    if (liveState === 'playing') liveFailures = 0;
+    state.liveState = liveState;
+    const btn = $('#live-toggle');
+    if (btn) {
+      btn.dataset.state = liveState;
+      btn.setAttribute('aria-label', liveState === 'paused' ? 'Play' : 'Pause');
+    }
+    refreshRows();
+  },
+  onError: () => {
+    if (!state.liveNow) return;
+    if (++liveFailures > 4) {
+      liveFailures = 0;
+      radio.stop();
+      return toast('Several stations in a row would not start. Try another country.');
+    }
+    toast(`${state.liveNow.name} is not answering, trying the next station.`);
+    step(1);
+  },
+});
+
+function playStation(st, queue) {
+  if (!st) return;
+  state.liveNow = st;
+  state.liveState = 'loading';
+  state.liveQueue = queue?.length ? queue : [st];
+  state.current = null;
+  state.playing = false;
+
+  dock.hidden = false;
+  dock.dataset.kind = 'live';
+  document.body.classList.add('has-dock');
+  $('#np-where').innerHTML = `
+    <span class="np-flag" aria-hidden="true">${flag(st.code)}</span>
+    <span class="np-text"><span class="np-label">Live from</span><span class="np-place">${esc(st.place ? `${st.place}, ${countryName(st.code)}` : countryName(st.code))}</span></span>`;
+  $('#np-where').dataset.country = st.code;
+  $('#np-where').dataset.city = '';
+
+  player.clear();
+  $('#player-slot').innerHTML = `
+    <div class="live-bar">
+      <button id="live-toggle" class="live-toggle" data-state="loading" aria-label="Pause">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>
+        <span class="spinner" aria-hidden="true"></span>
+      </button>
+      <div class="live-text">
+        <span class="live-name">${esc(st.name)}</span>
+        <span class="live-sub cap">${esc(st.tags.join(' · ') || 'Music radio')}</span>
+      </div>
+      <span class="live-badge">Live</span>
+    </div>`;
+
+  radio.play(st.url);
+  liveApi.countClick(st.id);
+  globe?.setPlaying(`live|${st.id}`);
+  refreshRows();
+
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: st.name, artist: `Live from ${countryName(st.code)}`, album: 'Deck Atlas' });
+  }
+}
+
 function play(id, { autoplay = true, queue } = {}) {
   const item = entry(id);
   if (!item) return;
+  radio.stop();
+  state.liveNow = null;
+  dock.dataset.kind = 'set';
   const scene = sceneByCode.get(item.code);
   state.current = id;
   state.playing = false;
@@ -363,7 +692,7 @@ function play(id, { autoplay = true, queue } = {}) {
   $('#np-where').dataset.city = item.set.c ?? '';
 
   player.load(item.set.k, item.set.n, autoplay);
-  globe?.setPlaying(id);
+  globe?.setPlaying(id, item.code);
   refreshRows();
   writeUrl(false);
 
@@ -378,6 +707,12 @@ function play(id, { autoplay = true, queue } = {}) {
 }
 
 function step(dir) {
+  if (state.liveNow) {
+    const lq = state.liveQueue;
+    const at = lq.findIndex((st) => st.id === state.liveNow.id);
+    if (lq.length > 1) playStation(lq[(at + dir + lq.length) % lq.length], lq);
+    return;
+  }
   const q = state.queue;
   if (!q.length) return;
   const i = q.indexOf(state.current);
@@ -399,7 +734,23 @@ function toggleSave(id) {
   refreshRows();
 }
 
+async function shuffleWorld() {
+  try {
+    state.liveCounts ??= await liveApi.stationCounts();
+    globe?.setLiveCounts(state.liveCounts);
+  } catch {
+    return toast('The radio directory is not answering right now.');
+  }
+  const codes = Object.keys(state.liveCounts).filter((code) => state.liveCounts[code] >= 25 && iso.names[code]);
+  for (let tries = 0; tries < 3; tries++) {
+    const list = await openLive(pick(codes));
+    if (list.length) return playStation(pick(list.slice(0, 40)), list);
+  }
+  toast('Could not find a station just now. Try again.');
+}
+
 function surprise() {
+  if (state.tab === 'live') return shuffleWorld();
   const scene = pick(liveScenes());
   const set = pick(catalogue[scene.code]);
   openCountry(scene.code, { city: set.g ? undefined : set.c });
@@ -414,6 +765,13 @@ view.addEventListener('click', (e) => {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.play) return play(t.dataset.play, { queue: state.visible });
+  if (t.dataset.station) return playStation(state.liveStations?.find((st) => st.id === t.dataset.station), state.liveStations);
+  if (t.dataset.genreAll) return openGenre(t.dataset.genreAll);
+  if (t.dataset.liveCountry) return openLive(t.dataset.liveCountry);
+  if ('liveHome' in t.dataset) return liveHome();
+  if ('liveShuffle' in t.dataset) return shuffleWorld();
+  if ('liveShuffleCountry' in t.dataset) return playStation(pick(state.liveStations ?? []), state.liveStations);
+  if ('liveRetry' in t.dataset) return state.liveCountry ? openLive(state.liveCountry, { push: false }) : (loadLiveCounts(), renderLiveResults());
   if (t.dataset.save) return toggleSave(t.dataset.save);
   if (t.dataset.country) return openCountry(t.dataset.country, { genre: t.dataset.genre });
   if ('home' in t.dataset) return goHome();
@@ -426,6 +784,10 @@ view.addEventListener('click', (e) => {
 });
 
 view.addEventListener('input', (e) => {
+  if (e.target.id === 'lq') {
+    state.liveQuery = e.target.value;
+    renderLiveResults();
+  }
   if (e.target.id !== 'q') return;
   state.query = e.target.value;
   renderResults();
@@ -433,8 +795,14 @@ view.addEventListener('input', (e) => {
 
 $('#home-btn').addEventListener('click', () => goHome());
 $('#tab-explore').addEventListener('click', () => {
-  state.tab = 'explore';
-  render();
+  if (state.genre) openGenre(state.genre);
+  else if (state.country) openCountry(state.country, { city: state.filter?.type === 'city' ? state.filter.value : undefined, genre: state.filter?.type === 'genre' ? state.filter.value : undefined });
+  else goHome();
+  if (state.current) globe?.setPlaying(state.current, entry(state.current)?.code);
+});
+$('#tab-live').addEventListener('click', () => (state.liveCountry ? openLive(state.liveCountry) : liveHome()));
+$('#player-slot').addEventListener('click', (e) => {
+  if (e.target.closest('#live-toggle')) radio.toggle();
 });
 $('#tab-saved').addEventListener('click', () => {
   state.tab = 'saved';
@@ -447,7 +815,8 @@ $('#next-btn').addEventListener('click', () => step(1));
 $('#np-save').addEventListener('click', () => state.current && toggleSave(state.current));
 $('#np-where').addEventListener('click', (e) => {
   const { country, city } = e.currentTarget.dataset;
-  openCountry(country, { city: city || undefined });
+  if (state.liveNow) openLive(country);
+  else openCountry(country, { city: city || undefined });
 });
 $('#share-btn').addEventListener('click', async () => {
   try {
@@ -461,7 +830,8 @@ $('#share-btn').addEventListener('click', async () => {
 window.addEventListener('popstate', applyRoute);
 window.addEventListener('keydown', (e) => {
   const typing = /^(input|textarea)$/i.test(e.target.tagName);
-  if (e.key === 'Escape' && state.country && state.tab === 'explore') goHome();
+  if (e.key === 'Escape' && state.tab === 'explore' && (state.country || state.genre)) goHome();
+  if (e.key === 'Escape' && state.tab === 'live' && state.liveCountry) liveHome();
   if (e.key === '/' && !typing && $('#q')) {
     e.preventDefault();
     $('#q').focus();
@@ -501,7 +871,8 @@ async function start() {
     globe = createGlobe($('#globe'), {
       counts,
       catalogue,
-      onPick: (code, city) => openCountry(code, { city }),
+      onPick: (code, city) => (state.tab === 'live' ? openLive(code) : openCountry(code, { city })),
+      onPickStation: (id) => playStation(state.liveStations?.find((st) => `live|${st.id}` === id), state.liveStations),
       onPickSet: (id) => {
         const item = entry(id);
         if (!item) return;
@@ -517,9 +888,16 @@ async function start() {
     $('#globe-fallback').hidden = false;
     return;
   }
-  if (state.country) globe.select(state.country, state.filter?.type === 'city' ? state.filter.value : undefined);
+  if (state.liveCounts) globe.setLiveCounts(state.liveCounts);
+  if (state.tab === 'live') {
+    globe.setMode('live');
+    if (state.liveCountry) globe.select(state.liveCountry);
+    if (state.liveStations) globe.setStations(state.liveStations);
+  } else if (state.country) {
+    globe.select(state.country, state.filter?.type === 'city' ? state.filter.value : undefined);
+  }
   const now = state.current && entry(state.current);
-  if (now) globe.setPlaying(state.current);
+  if (now) globe.setPlaying(state.current, now.code);
 }
 
 start();
