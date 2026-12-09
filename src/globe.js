@@ -1,5 +1,5 @@
 import Globe from 'globe.gl';
-import { ShaderMaterial } from 'three';
+import { AmbientLight, ShaderMaterial } from 'three';
 import { feature } from 'topojson-client';
 import { geoCentroid } from 'd3-geo';
 import world from 'world-atlas/countries-110m.json';
@@ -38,6 +38,7 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet, onPickSt
   const countries = [
     ...feature(world, world.objects.countries).features.filter((f) => !['Antarctica', 'Greenland'].includes(f.properties.name)),
     ...ice,
+    ...ICE_SHELVES.map(shelf),
   ];
   const sceneOf = (f) => byN3.get(String(f.id));
   const hasSets = (scene) => scene && (counts[scene.code] ?? 0) > 0;
@@ -183,6 +184,9 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet, onPickSt
       return b;
     });
 
+  // One even light. The default adds a fixed sun, which leaves the far side of the globe nearly black.
+  globe.lights([new AmbientLight(0xffffff, 3.6)]);
+
   const material = globe.globeMaterial();
   material.color?.set('#0b1b2e'); // deep sea blue shows while the imagery streams in
 
@@ -318,6 +322,25 @@ const landMaterial = new ShaderMaterial({
       gl_FragColor = vec4(col, 1.0);
     }`,
 });
+
+// Antarctica's floating ice shelves sit outside its coastline in the map data, so they stayed
+// white. These boxes ([west, east, north, south]) paint them with the same land texture.
+const ICE_SHELVES = [
+  [160, 180, -77.6, -86], // Ross, western half
+  [-180, -148, -77.6, -86], // Ross, eastern half
+  [-84, -28, -75.6, -84], // Ronne and Filchner
+  [66, 75, -68.6, -73.5], // Amery
+  [-66, -59.5, -65, -70], // Larsen
+];
+
+function shelf([west, east, north, south]) {
+  const ring = [];
+  for (let lng = west; lng <= east; lng += 2) ring.push([lng, north]);
+  ring.push([east, north]);
+  for (let lng = east; lng >= west; lng -= 2) ring.push([lng, south]);
+  ring.push([west, south], [west, north]);
+  return { type: 'Feature', properties: { name: 'Antarctica', ice: true }, geometry: { type: 'Polygon', coordinates: [ring] } };
+}
 
 const toLatLng = ([lng, lat]) => ({ lat, lng });
 
