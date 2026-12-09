@@ -1,4 +1,4 @@
-# Deck Atlas
+# Atlas
 
 Spin a 3D globe, pick a country, and hear its DJ sets, electronic music and live radio.
 

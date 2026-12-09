@@ -488,7 +488,7 @@ function openCountry(code, { city, genre, push = true, scroll = true, fly = true
   globe?.select(code, city, fly);
   writeUrl(push);
   if (scroll) view.scrollTo({ top: 0 });
-  document.title = `${sceneByCode.get(code).name} DJ sets — Deck Atlas`;
+  document.title = `${sceneByCode.get(code).name} DJ sets — Atlas`;
 }
 
 function goHome({ push = true } = {}) {
@@ -501,7 +501,7 @@ function goHome({ push = true } = {}) {
   globe?.clear();
   writeUrl(push);
   view.scrollTo({ top: 0 });
-  document.title = 'Deck Atlas — DJ sets from every corner of the globe';
+  document.title = 'Atlas — DJ sets from every corner of the globe';
 }
 
 function openGenre(genre, { push = true } = {}) {
@@ -514,7 +514,7 @@ function openGenre(genre, { push = true } = {}) {
   globe?.clear();
   writeUrl(push);
   view.scrollTo({ top: 0 });
-  document.title = `${genre[0].toUpperCase()}${genre.slice(1)} sets worldwide — Deck Atlas`;
+  document.title = `${genre[0].toUpperCase()}${genre.slice(1)} sets worldwide — Atlas`;
 }
 
 function liveHome({ push = true } = {}) {
@@ -526,7 +526,7 @@ function liveHome({ push = true } = {}) {
   globe?.clear();
   writeUrl(push);
   view.scrollTo({ top: 0 });
-  document.title = 'Live radio from every country — Deck Atlas';
+  document.title = 'Live radio from every country — Atlas';
 }
 
 /** Opens a country in Live mode and resolves with its stations (empty if they could not be loaded). */
@@ -540,7 +540,7 @@ async function openLive(code, { push = true } = {}) {
   globe?.select(code);
   writeUrl(push);
   view.scrollTo({ top: 0 });
-  document.title = `Live radio from ${countryName(code)} — Deck Atlas`;
+  document.title = `Live radio from ${countryName(code)} — Atlas`;
   if (!state.liveCounts) loadLiveCounts();
   let list = [];
   try {
@@ -667,7 +667,7 @@ function playStation(st, queue) {
   refreshRows();
 
   if ('mediaSession' in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: st.name, artist: `Live from ${countryName(st.code)}`, album: 'Deck Atlas' });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: st.name, artist: `Live from ${countryName(st.code)}`, album: 'Atlas' });
   }
 }
 
@@ -700,7 +700,7 @@ function play(id, { autoplay = true, queue } = {}) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: item.set.n,
       artist: item.set.u,
-      album: `Deck Atlas · ${scene.name}`,
+      album: `Atlas · ${scene.name}`,
       artwork: item.set.p ? [{ src: cover(item.set, 300), sizes: '300x300' }] : [],
     });
   }
