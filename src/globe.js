@@ -2,6 +2,8 @@ import Globe from 'globe.gl';
 import { feature } from 'topojson-client';
 import world from 'world-atlas/countries-110m.json';
 import { SCENES, flag } from './scenes.js';
+// Finer outlines of Greenland and Antarctica, used to tint their ice sheets (see capColor).
+import ice from './ice.json';
 
 const DOT = '#7dffa8';
 // Countries whose names stay visible when zoomed all the way out; the rest appear as you zoom in.
@@ -27,13 +29,18 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
   }
 
   const state = { selected: null, hovered: null, playing: null, playingId: null };
-  const countries = feature(world, world.objects.countries).features.filter((f) => f.properties.name !== 'Antarctica');
+  const countries = [
+    ...feature(world, world.objects.countries).features.filter((f) => !['Antarctica', 'Greenland'].includes(f.properties.name)),
+    ...ice,
+  ];
   const sceneOf = (f) => byN3.get(String(f.id));
   const hasSets = (scene) => scene && (counts[scene.code] ?? 0) > 0;
   const live = SCENES.filter(hasSets);
 
   // Country shapes are see-through so the satellite imagery shows; they only tint on hover and selection.
   const capColor = (f) => {
+    // The ice sheets are pure white in the imagery and read as blank holes, so wash them glacier blue.
+    if (f.properties.ice) return 'rgba(104, 150, 190, 0.6)';
     const scene = sceneOf(f);
     if (!hasSets(scene)) return 'rgba(0, 0, 0, 0)';
     return 'rgba(0, 0, 0, 0)';
@@ -75,12 +82,14 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
     .polygonCapColor(capColor)
     .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
     .polygonStrokeColor((f) => {
+      if (f.properties.ice) return 'rgba(0, 0, 0, 0)';
       const code = sceneOf(f)?.code;
       if (code && code === state.selected) return '#ffb38f';
       if (code && code === state.hovered) return '#ffffff';
       return 'rgba(255, 255, 255, 0.4)';
     })
-    .polygonAltitude(0.0015)
+    .polygonAltitude((f) => (f.properties.ice ? 0.004 : 0.0015))
+    .polygonCapCurvatureResolution((f) => (f.properties.ice ? 1.5 : 5)) // large caps need finer curvature to hug the sphere
     .polygonsTransitionDuration(0)
     .polygonLabel((f) => {
       const scene = sceneOf(f);
@@ -151,6 +160,8 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
 
   const declutter = () => el.classList.toggle('far', globe.pointOfView().altitude > 1.15);
   controls.addEventListener('change', declutter);
+
+  if (import.meta.env.DEV) window.__globe = globe; // handy for poking at the camera while developing
 
   globe.pointOfView({ lat: 18, lng: 30, altitude: 2.3 }, 0);
   declutter();
