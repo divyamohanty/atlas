@@ -171,7 +171,8 @@ function renderHome() {
   view.innerHTML = `
     <section class="hero">
       <h1>Every country has a dancefloor.</h1>
-      <p class="lede">Spin the globe or pick a scene to hear house, techno, trance and local club sounds from its cities. ${total.toLocaleString()} sets from ${liveScenes().length} countries, played through Mixcloud.</p>
+      <p class="lede">Spin the globe, land somewhere, press play. Hear what Berlin, Lagos, Mumbai and São Paulo are dancing to, from house, techno and trance to sounds you only find there.</p>
+      <p class="lede lede-small">${total.toLocaleString()} sets from ${liveScenes().length} countries, streamed from Mixcloud.</p>
       <label class="search">
         <span class="sr">Search countries, cities, genres or DJs</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
