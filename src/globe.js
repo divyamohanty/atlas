@@ -1,8 +1,9 @@
 import Globe from 'globe.gl';
+import { ShaderMaterial } from 'three';
 import { feature } from 'topojson-client';
 import world from 'world-atlas/countries-110m.json';
 import { SCENES, flag } from './scenes.js';
-// Finer outlines of Greenland and Antarctica, used to tint their ice sheets (see capColor).
+// Finer outlines of Greenland and Antarctica, used to repaint their ice sheets as terrain (see landMaterial).
 import ice from './ice.json';
 
 const DOT = '#7dffa8';
@@ -39,8 +40,6 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
 
   // Country shapes are see-through so the satellite imagery shows; they only tint on hover and selection.
   const capColor = (f) => {
-    // The ice sheets are pure white in the imagery and read as blank holes, so wash them glacier blue.
-    if (f.properties.ice) return 'rgba(104, 150, 190, 0.6)';
     const scene = sceneOf(f);
     if (!hasSets(scene)) return 'rgba(0, 0, 0, 0)';
     return 'rgba(0, 0, 0, 0)';
@@ -80,6 +79,7 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
     .atmosphereAltitude(0.14)
     .polygonsData(countries)
     .polygonCapColor(capColor)
+    .polygonCapMaterial((f) => (f.properties.ice ? landMaterial : undefined))
     .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
     .polygonStrokeColor((f) => {
       if (f.properties.ice) return 'rgba(0, 0, 0, 0)';
@@ -203,6 +203,56 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet }) {
     },
   };
 }
+
+// The ice sheets are pure white in the imagery and read as blank holes. This paints them as
+// rocky tundra instead: layered noise in the browns and greys of the real polar coastlines.
+const landMaterial = new ShaderMaterial({
+  vertexShader: `
+    varying vec3 vDir;
+    void main() {
+      vDir = normalize(position);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    varying vec3 vDir;
+    float hash(vec3 p) {
+      p = fract(p * 0.3183099 + 0.1);
+      p *= 17.0;
+      return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+    }
+    float noise(vec3 x) {
+      vec3 i = floor(x);
+      vec3 f = fract(x);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+        mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
+        f.z);
+    }
+    float fbm(vec3 p) {
+      float v = 0.0;
+      float a = 0.5;
+      for (int i = 0; i < 6; i++) {
+        v += a * noise(p);
+        p = p * 2.03 + 11.7;
+        a *= 0.5;
+      }
+      return v;
+    }
+    void main() {
+      float broad = fbm(vDir * 9.0);
+      float ridges = 1.0 - abs(2.0 * fbm(vDir * 34.0 + 4.0) - 1.0);
+      float grain = fbm(vDir * 160.0);
+      vec3 dark = vec3(0.30, 0.27, 0.22);
+      vec3 mid = vec3(0.50, 0.45, 0.36);
+      vec3 pale = vec3(0.68, 0.63, 0.53);
+      vec3 col = mix(dark, mid, smoothstep(0.25, 0.6, broad));
+      col = mix(col, pale, smoothstep(0.55, 0.85, broad) * 0.8);
+      col *= 0.82 + 0.3 * ridges * ridges;
+      col *= 0.92 + 0.16 * grain;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+});
 
 function centre(cities) {
   const lat = cities.reduce((n, x) => n + x.lat, 0) / cities.length;
