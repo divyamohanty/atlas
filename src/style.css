@@ -999,6 +999,76 @@ h2 {
   white-space: nowrap;
 }
 
+/* ---------- about ---------- */
+
+.logo {
+  margin-right: auto;
+}
+
+.about-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+
+.about-btn:hover {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.about {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 26px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.about::backdrop {
+  background: rgba(4, 6, 26, 0.7);
+}
+
+.about h2 {
+  font: 700 24px/1.1 var(--display);
+  letter-spacing: -0.02em;
+  text-transform: none;
+  color: var(--text);
+}
+
+.about h3 {
+  margin: 20px 0 8px;
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.about p,
+.about li {
+  color: #d6d1c8;
+}
+
+.about ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+}
+
+.about a {
+  color: var(--text);
+}
+
+.about form {
+  margin-top: 22px;
+  text-align: right;
+}
+
 /* ---------- toast ---------- */
 
 .toast {
@@ -1057,7 +1127,11 @@ h2 {
   }
 
   .tab {
-    padding: 7px 11px;
+    padding: 7px 10px;
+  }
+
+  .brand {
+    gap: 6px;
   }
 
   .view {

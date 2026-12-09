@@ -141,7 +141,7 @@ function genreIds(genre) {
       .map((s) => catalogue[s.code].filter((x) => x.g === genre).map((x) => idOf(s.code, x)))
       .filter((l) => l.length);
     const ids = [];
-    for (let i = 0; ids.length < 240 && piles.some((l) => l[i]); i++) for (const l of piles) if (l[i]) ids.push(l[i]);
+    for (let i = 0; ids.length < 240 && piles.some((l) => l[i]); i++) for (const l of piles) if (l[i] && ids.length < 240) ids.push(l[i]);
     genreCache.set(genre, { ids, countries: piles.length });
   }
   return genreCache.get(genre);
@@ -811,6 +811,7 @@ $('#tab-saved').addEventListener('click', () => {
   view.scrollTo({ top: 0 });
 });
 $('#surprise-btn').addEventListener('click', surprise);
+$('#about-btn').addEventListener('click', () => $('#about').showModal());
 $('#prev-btn').addEventListener('click', () => step(-1));
 $('#next-btn').addEventListener('click', () => step(1));
 $('#np-save').addEventListener('click', () => state.current && toggleSave(state.current));

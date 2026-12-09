@@ -4,7 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0a0b0f" />
-    <title>Atlas — DJ sets from every corner of the globe</title>
+    <title>Atlas — DJ sets and live radio from every corner of the globe</title>
+    <meta property="og:title" content="Atlas — every country has a dancefloor" />
+    <meta property="og:description" content="Spin the globe, land somewhere, press play. DJ sets, electronic music and live radio from around the world." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="description" content="Spin the globe, pick a country and hear its DJ sets, electronic music and live radio." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%230a0b0f'/><circle cx='16' cy='16' r='10' fill='none' stroke='%23ff6a3d' stroke-width='2.5'/><circle cx='16' cy='16' r='3' fill='%23ff6a3d'/></svg>" />
   </head>
@@ -17,6 +21,9 @@
           <button class="logo" id="home-btn" aria-label="Atlas, back to all scenes">
             <span class="logo-mark" aria-hidden="true"></span>
             <span class="logo-text">Atlas</span>
+          </button>
+          <button class="about-btn" id="about-btn" aria-label="About Atlas and credits">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6M12 7.5v.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
           </button>
           <nav class="tabs" aria-label="Views">
             <button class="tab" id="tab-explore" aria-pressed="true">Explore</button>
@@ -62,6 +69,24 @@
       </footer>
     </div>
 
+    <dialog id="about" class="about" aria-labelledby="about-title">
+      <h2 id="about-title">About Atlas</h2>
+      <p>Atlas is a globe for hearing what the world dances to: DJ sets and electronic music by country, plus live music radio from almost everywhere.</p>
+      <h3>Where the music comes from</h3>
+      <ul>
+        <li><strong>Sets</strong> are found through Mixcloud and play in Mixcloud's own player. Atlas hosts no audio.</li>
+        <li><strong>Live radio</strong> comes from <a href="https://www.radio-browser.info" target="_blank" rel="noopener">Radio Browser</a>, a community-run open directory, and plays straight from each station.</li>
+        <li><strong>The globe</strong> uses NASA's Blue Marble imagery.</li>
+      </ul>
+      <h3>Good to know</h3>
+      <ul>
+        <li>Sets are matched to places by their titles and tags, so a few will sit under the wrong country.</li>
+        <li>Saved sets stay in this browser. Atlas has no accounts and no tracking of its own; the Mixcloud player and radio stations you play may set their own cookies.</li>
+      </ul>
+      <form method="dialog"><button class="btn btn-primary">Close</button></form>
+    </dialog>
+
+    <noscript><p style="padding:24px;color:#fff;font-family:sans-serif">Atlas needs JavaScript to show the globe and play music.</p></noscript>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/src/main.js"></script>
   </body>

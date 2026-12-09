@@ -175,6 +175,7 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet, onPickSt
       b.className = d.kind === 'city' ? 'city-pin' : `country-label${MAJOR.has(d.code) ? '' : ' minor'}`;
       b.textContent = d.name;
       b.style.pointerEvents = 'auto';
+      b.tabIndex = -1; // keyboard users reach every country through the list instead
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         onPick(d.code, d.kind === 'city' ? d.name : undefined);
