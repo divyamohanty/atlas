@@ -288,7 +288,7 @@ function writeUrl(push = true) {
   history[push ? 'pushState' : 'replaceState'](null, '', hash);
 }
 
-function openCountry(code, { city, genre, push = true, scroll = true } = {}) {
+function openCountry(code, { city, genre, push = true, scroll = true, fly = true } = {}) {
   if (!count(code)) return;
   state.tab = 'explore';
   state.country = code;
@@ -296,7 +296,7 @@ function openCountry(code, { city, genre, push = true, scroll = true } = {}) {
   // A city with no sets of its own still flies the globe there, but shows everything.
   if (state.filter?.type === 'city' && !catalogue[code].some((s) => s.c === city && !s.g)) state.filter = null;
   render();
-  globe?.select(code, city);
+  globe?.select(code, city, fly);
   writeUrl(push);
   if (scroll) view.scrollTo({ top: 0 });
   document.title = `${sceneByCode.get(code).name} DJ sets — Deck Atlas`;
@@ -363,7 +363,7 @@ function play(id, { autoplay = true, queue } = {}) {
   $('#np-where').dataset.city = item.set.c ?? '';
 
   player.load(item.set.k, item.set.n, autoplay);
-  globe?.setPlaying(item.code, item.set.c);
+  globe?.setPlaying(id);
   refreshRows();
   writeUrl(false);
 
@@ -498,7 +498,18 @@ async function start() {
 
   try {
     const { createGlobe } = await import('./globe.js');
-    globe = createGlobe($('#globe'), { counts, onPick: (code, city) => openCountry(code, { city }) });
+    globe = createGlobe($('#globe'), {
+      counts,
+      catalogue,
+      onPick: (code, city) => openCountry(code, { city }),
+      onPickSet: (id) => {
+        const item = entry(id);
+        if (!item) return;
+        if (state.country !== item.code || state.tab !== 'explore' || state.filter) openCountry(item.code, { fly: false });
+        play(id, { queue: state.visible });
+        view.querySelector('.set.is-current')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      },
+    });
   } catch (err) {
     console.warn('Globe failed to load', err);
   }
@@ -508,7 +519,7 @@ async function start() {
   }
   if (state.country) globe.select(state.country, state.filter?.type === 'city' ? state.filter.value : undefined);
   const now = state.current && entry(state.current);
-  if (now) globe.setPlaying(now.code, now.set.c);
+  if (now) globe.setPlaying(state.current);
 }
 
 start();

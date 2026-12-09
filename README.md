@@ -22,10 +22,15 @@ Search results are matched by words in the title, uploader and tags, so a few se
 
 ## Features
 
-- Clickable countries and city pins on the globe, with a pulse on the city that is playing
+- Satellite globe with one clickable dot per set, country labels and city pins, and a pulse on the set that is playing
 - Filter a country by city or local genre
 - Search across countries, cities, genres and DJs (press `/`)
 - "Drop me somewhere" plays a random set from a random country
 - Saved sets, stored only in the browser
 - Shareable links to a country or a specific set
 - Works with a keyboard and on phones; falls back to the list if 3D is unavailable
+
+## Credits
+
+- Sets and playback: Mixcloud
+- Globe imagery: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0. The credit line on the globe must stay.
