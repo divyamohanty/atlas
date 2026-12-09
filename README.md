@@ -36,4 +36,4 @@ Search results are matched by words in the title, uploader and tags, so a few se
 
 - Sets and playback: Mixcloud
 - Live radio stations: Radio Browser (radio-browser.info), a community-run open directory
-- Globe imagery: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0. The credit line on the globe must stay.
+- Globe imagery: NASA Blue Marble (shaded relief and bathymetry), served by NASA GIBS. Public domain; NASA asks for a credit, which is the small line on the globe.

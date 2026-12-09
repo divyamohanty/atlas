@@ -96,8 +96,13 @@ export function createGlobe(el, { counts, catalogue, onPick, onPickSet, onPickSt
 
   globe
     .backgroundColor('rgba(0,0,0,0)')
-    .globeTileEngineUrl((x, y, l) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${l}/${y}/${x}.jpg`)
-    .globeTileEngineMaxLevel(11)
+    // NASA's Blue Marble is one colour-matched composite, so it has none of the visible strips
+    // and patches that per-pass satellite mosaics show over places like China.
+    .globeTileEngineUrl(
+      (x, y, l) =>
+        `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/${l}/${y}/${x}.jpeg`,
+    )
+    .globeTileEngineMaxLevel(8)
     .showAtmosphere(true)
     .atmosphereColor('#8fc4ff')
     .atmosphereAltitude(0.14)
