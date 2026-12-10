@@ -1,30 +1,67 @@
 // Live radio, from the open Radio Browser directory (radio-browser.info).
 // Stations are fetched per country when asked for and played with a plain audio element.
 
-const HOSTS = ['de1.api.radio-browser.info', 'de2.api.radio-browser.info'];
-let preferred = Math.floor(Math.random() * HOSTS.length);
+import { STATION_QUERY, toStations } from './stations.js';
 
+const HOSTS = ['de1.api.radio-browser.info', 'de2.api.radio-browser.info'];
+
+// The directory's mirrors vary a lot in speed from one minute to the next,
+// so every request goes to all of them and the first full answer wins.
 async function api(path) {
-  let lastError;
-  for (let i = 0; i < HOSTS.length; i++) {
-    const host = HOSTS[(preferred + i) % HOSTS.length];
-    try {
-      const res = await fetch(`https://${host}/json/${path}`, { signal: AbortSignal.timeout(12000) });
-      if (!res.ok) throw new Error(`${host} answered ${res.status}`);
-      preferred = (preferred + i) % HOSTS.length;
-      return await res.json();
-    } catch (err) {
-      lastError = err;
-    }
+  const controllers = HOSTS.map(() => new AbortController());
+  const attempts = HOSTS.map(async (host, i) => {
+    const signal = AbortSignal.any([controllers[i].signal, AbortSignal.timeout(20000)]);
+    const res = await fetch(`https://${host}/json/${path}`, { signal });
+    if (!res.ok) throw new Error(`${host} answered ${res.status}`);
+    const data = await res.json();
+    controllers.forEach((c, j) => j !== i && c.abort());
+    return data;
+  });
+  try {
+    return await Promise.any(attempts);
+  } catch (err) {
+    throw err.errors?.[0] ?? err;
   }
-  throw lastError;
+}
+
+// Answers are kept on the device for a while so a return visit does not wait on the directory.
+const STORE = 'atlas.live.v1.';
+function remembered(key, maxAgeMs) {
+  try {
+    const hit = JSON.parse(localStorage.getItem(STORE + key));
+    if (hit && Date.now() - hit.at < maxAgeMs) return hit.data;
+  } catch {}
+  return null;
+}
+function remember(key, data) {
+  try {
+    localStorage.setItem(STORE + key, JSON.stringify({ at: Date.now(), data }));
+  } catch {}
+}
+const HOUR = 3600e3;
+
+// Atlas ships its own copy of the station lists (public/live, built by scripts/build-live.mjs),
+// so the Live tab does not wait on the directory. The directory is only asked when a copy is missing.
+async function shipped(name) {
+  const res = await fetch(`${import.meta.env.BASE_URL}live/${name}.json`);
+  if (!res.ok) throw new Error(`no shipped copy of ${name}`);
+  return res.json(); // throws if the host answered with a page instead of JSON
 }
 
 let countsPromise;
-/** Country code -> number of stations listed. */
+/** Country code -> number of music stations. */
 export function stationCounts() {
-  countsPromise ??= api('countries')
-    .then((rows) => Object.fromEntries(rows.map((r) => [r.iso_3166_1.toUpperCase(), r.stationcount])))
+  countsPromise ??= shipped('index')
+    .then((index) => index.counts)
+    .catch(() => {
+      const saved = remembered('counts', 24 * HOUR);
+      if (saved) return saved;
+      return api('countries').then((rows) => {
+        const counts = Object.fromEntries(rows.map((r) => [r.iso_3166_1.toUpperCase(), r.stationcount]));
+        remember('counts', counts);
+        return counts;
+      });
+    })
     .catch((err) => {
       countsPromise = undefined;
       throw err;
@@ -32,43 +69,21 @@ export function stationCounts() {
   return countsPromise;
 }
 
-// The Live mode is for music, so stations that describe themselves as talk are left out.
-const NOT_MUSIC = /\b(news|talk|sports?|noticias|nachrichten|info|politic\w*|relig\w*|christ\w*|gospel|islam\w*|quran|bible|catholic|sermon|podcast)\b/i;
-
 const cache = new Map();
 /** Up to 90 working music stations for a country, most listened first. */
 export function stations(code) {
   if (!cache.has(code)) {
-    const query = `stations/search?countrycode=${code}&hidebroken=true&is_https=true&order=clickcount&reverse=true&limit=220`;
     cache.set(
       code,
-      api(query)
-        .then((rows) => {
-          const seen = new Set();
-          const out = [];
-          for (const r of rows) {
-            const name = r.name?.trim();
-            const url = r.url_resolved || r.url;
-            if (!name || !url?.startsWith('https://')) continue;
-            if (r.hls) continue; // needs an extra player library in most browsers
-            if (NOT_MUSIC.test(`${name} ${r.tags}`)) continue;
-            const key = name.toLowerCase();
-            if (seen.has(key)) continue;
-            seen.add(key);
-            out.push({
-              id: r.stationuuid,
-              code,
-              name,
-              url,
-              tags: (r.tags ?? '').split(',').map((t) => t.trim()).filter((t) => t && t.length < 22).slice(0, 3),
-              place: r.state?.trim() || '',
-              lat: r.geo_lat,
-              lng: r.geo_long,
-              bitrate: r.bitrate || 0,
-            });
-            if (out.length >= 90) break;
-          }
-          return out;
+      shipped(code.toLowerCase())
+        .catch(() => {
+          const saved = remembered(`stations.${code}`, 6 * HOUR);
+          if (saved) return saved;
+          return api(STATION_QUERY(code)).then((rows) => {
+            const out = toStations(rows, code);
+            if (out.length) remember(`stations.${code}`, out);
+            return out;
+          });
         })
         .catch((err) => {
           cache.delete(code);

@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "catalogue": "node scripts/build-catalogue.mjs",
-    "deploy": "vite build && wrangler pages deploy dist --project-name atlas-dancefloor --branch main"
+    "deploy": "vite build && wrangler pages deploy dist --project-name atlas-dancefloor --branch main",
+    "live": "node scripts/build-live.mjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.1",

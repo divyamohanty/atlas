@@ -742,7 +742,7 @@ async function shuffleWorld() {
   } catch {
     return toast('The radio directory is not answering right now.');
   }
-  const codes = Object.keys(state.liveCounts).filter((code) => state.liveCounts[code] >= 25 && iso.names[code]);
+  const codes = Object.keys(state.liveCounts).filter((code) => state.liveCounts[code] >= 8 && iso.names[code]);
   for (let tries = 0; tries < 3; tries++) {
     const list = await openLive(pick(codes));
     if (list.length) return playStation(pick(list.slice(0, 40)), list);
@@ -903,3 +903,6 @@ async function start() {
 }
 
 start();
+
+// Fetch the Live tab's country list quietly once the page has settled, so the tab opens without a wait.
+setTimeout(() => liveApi.stationCounts().catch(() => {}), 2500);
